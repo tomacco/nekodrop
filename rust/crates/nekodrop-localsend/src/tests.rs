@@ -5,6 +5,7 @@ use crate::{
     tls::Identity,
     *,
 };
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -61,10 +62,7 @@ fn identity_persistence_and_pin() {
     let second = Identity::load(Some(d.path())).unwrap();
     assert_eq!(first.fingerprint, second.fingerprint);
     let pem = fs::read(d.path().join("localsend-identity.pem")).unwrap();
-    let cert = rustls_pemfile::certs(&mut pem.as_slice())
-        .next()
-        .unwrap()
-        .unwrap();
+    let cert = CertificateDer::from_pem_slice(&pem).unwrap();
     assert!(tls::matches_peer_certificate(
         &first.fingerprint.to_lowercase(),
         Some(&cert)

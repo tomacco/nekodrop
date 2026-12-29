@@ -5,7 +5,7 @@ use crate::{Error, Result};
 use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{ring, verify_tls12_signature, verify_tls13_signature},
-    pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime},
+    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime},
     ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme,
 };
 use sha2::{Digest, Sha256};
@@ -69,12 +69,9 @@ impl Identity {
         } else {
             generate()?
         };
-        let cert = rustls_pemfile::certs(&mut pem.as_bytes())
-            .next()
-            .transpose()?
-            .ok_or(io::ErrorKind::InvalidData)?;
-        let key =
-            rustls_pemfile::private_key(&mut pem.as_bytes())?.ok_or(io::ErrorKind::InvalidData)?;
+        let invalid = |e| io::Error::new(io::ErrorKind::InvalidData, e);
+        let cert = CertificateDer::from_pem_slice(pem.as_bytes()).map_err(invalid)?;
+        let key = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(invalid)?;
         let server = ServerConfig::builder_with_provider(Arc::new(provider()))
             .with_safe_default_protocol_versions()
             .map_err(io::Error::other)?

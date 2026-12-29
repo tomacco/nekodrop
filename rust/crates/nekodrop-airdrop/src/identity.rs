@@ -10,6 +10,7 @@
 use nekodrop_appleid_tpm::KEY_REFERENCE;
 use regex::bytes::Regex;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme};
 use std::collections::HashSet;
@@ -254,17 +255,12 @@ fn der_integer(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 fn load_pem(cert: &Path, key: &Path) -> Result<Chain, IdentityError> {
-    let e = |x: std::io::Error| IdentityError(x.to_string());
-    let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::BufReader::new(
-        std::fs::File::open(cert).map_err(e)?,
-    ))
-    .collect::<Result<_, _>>()
-    .map_err(e)?;
-    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(
-        std::fs::File::open(key).map_err(e)?,
-    ))
-    .map_err(e)?
-    .ok_or_else(|| IdentityError("no key".into()))?;
+    let e = |x: pem::Error| IdentityError(x.to_string());
+    let certs = CertificateDer::pem_file_iter(cert)
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    let key = PrivateKeyDer::from_pem_file(key).map_err(e)?;
     if certs.is_empty() {
         return Err(IdentityError("no certificate".into()));
     }
@@ -831,6 +827,27 @@ mod tests {
         let (certs2, _) = load_pem(&dir.join(CERTIFICATE), &dir.join(KEY)).unwrap();
         assert_eq!(certs1, certs2);
         assert!(server_config(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_pem_skips_other_sections_and_reports_missing_parts() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-tmp")
+            .join(format!("nd-pem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        self_signed(&dir).unwrap();
+        let (cert, key) = (dir.join(CERTIFICATE), dir.join(KEY));
+        let both = std::fs::read_to_string(&cert).unwrap() + &std::fs::read_to_string(&key).unwrap();
+        let bundle = dir.join("bundle.pem");
+        std::fs::write(&bundle, both).unwrap();
+
+        // One file holding the certificate and the key works for both arguments.
+        let (certs, _) = load_pem(&bundle, &bundle).unwrap();
+        assert_eq!(certs, load_pem(&cert, &key).unwrap().0);
+        // A file without the wanted part is an error, not an empty identity.
+        assert!(load_pem(&key, &key).is_err());
+        assert!(load_pem(&cert, &cert).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
